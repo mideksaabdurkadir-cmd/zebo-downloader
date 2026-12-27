@@ -6,13 +6,12 @@ import android.content.pm.ServiceInfo
 import android.os.*
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
-import com.yausername.youtubedl_android.YoutubeDL
-import com.yausername.youtubedl_android.YoutubeDLRequest
 import java.io.File
 import java.util.concurrent.Executors
 
 class DownloadService : Service() {
-    private val queue = Executors.newSingleThreadExecutor()
+    companion object { val running: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet<String>() }
+    private val queue = Executors.newFixedThreadPool(2)
     private var pending = 0
     override fun onBind(i: Intent?) = null
 
@@ -27,9 +26,11 @@ class DownloadService : Service() {
         nm.createNotificationChannel(NotificationChannel("dl", "Downloads", NotificationManager.IMPORTANCE_LOW))
         if (Build.VERSION.SDK_INT >= 29) startForeground(1, note("Waiting", 0), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         else startForeground(1, note("Waiting", 0))
+        Engine.load(this)
+        if (!running.add(id)) return START_NOT_STICKY
         pending++
         queue.execute {
-            run(id, nm)
+            try { run(id, nm) } finally { running.remove(id) }
             Handler(Looper.getMainLooper()).post { if (--pending == 0) stopSelf() }
         }
         return START_NOT_STICKY
@@ -37,49 +38,49 @@ class DownloadService : Service() {
 
     private fun run(id: String, nm: NotificationManager) {
         val job = Engine.jobs.value.find { it.id == id } ?: return
-        if (job.status == "Cancelled") return
-        val dir = File(cacheDir, id).apply { mkdirs() }
+        if (job.status != "Waiting") return
+        val dir = File(filesDir, "partial/$id").apply { mkdirs() }
+        fun wanted() = Engine.jobs.value.find { it.id == id }?.status.let { it == "Downloading" || it == "Processing" }
         try {
-            Engine.init(this)
             Engine.change(id) { it.copy(status = "Downloading") }
-            val r = YoutubeDLRequest(job.url)
-            r.addOption("--no-playlist")
-            r.addOption("-o", "${dir.absolutePath}/%(title).80s.%(ext)s")
-            if (job.format.all { it.isDigit() }) {
-                r.addOption("-f", "bv*[height<=${job.format}]+ba/b[height<=${job.format}]")
-                r.addOption("--merge-output-format", "mp4")
-            } else if (job.format == "best") {
-                r.addOption("-f", "bv*+ba/b")
-            } else {
-                r.addOption("-x")
-                r.addOption("--audio-format", job.format)
-            }
-            YoutubeDL.getInstance().execute(r, id) { p, eta, line ->
-                val pct = p.coerceIn(0f, 100f)
-                Engine.change(id) {
-                    if (it.status == "Cancelled") it else it.copy(
-                        status = if (line.startsWith("[Merger]") || line.startsWith("[ExtractAudio]")) "Processing" else "Downloading",
-                        percent = pct, detail = line.ifBlank { "ETA ${eta}s" })
+            try { Engine.refresh(this) } catch (e: Exception) { Engine.init(this) }
+            Engine.attempt(job.url, id, {
+                addOption("-o", "${dir.absolutePath}/%(title).80s.%(ext)s")
+                if (job.format.all { it.isDigit() }) {
+                    addOption("-f", "bv*[height<=${job.format}]+ba/b[height<=${job.format}]")
+                    addOption("--merge-output-format", "mp4")
+                } else if (job.format == "best") {
+                    addOption("-f", "bv*+ba/b")
+                } else {
+                    addOption("-x")
+                    addOption("--audio-format", job.format)
                 }
-                nm.notify(1, note(job.url, pct.toInt()))
+            }, ::wanted) { p, line ->
+                Engine.change(id) {
+                    if (!wanted()) it else it.copy(
+                        status = if (line.startsWith("[Merger]") || line.startsWith("[ExtractAudio]")) "Processing" else "Downloading",
+                        percent = if (p < 0) it.percent else p.coerceAtMost(100f), detail = line)
+                }
+                nm.notify(1, note(job.title, p.toInt().coerceIn(0, 100)))
             }
-            if (Engine.jobs.value.find { it.id == id }?.status == "Cancelled") return
+            if (!wanted()) return
             val file = dir.listFiles()?.filter { !it.name.endsWith(".part") }?.maxByOrNull { it.length() }
                 ?: error("No output file")
-            val where = save(file)
-            Engine.change(id) { it.copy(status = "Completed", percent = 100f, detail = where) }
-        } catch (e: Exception) {
-            Engine.change(id) { if (it.status == "Cancelled") it else it.copy(status = "Failed", detail = e.message?.takeLast(300) ?: "Failed") }
-        } finally {
+            val (where, uri) = save(file)
+            Engine.change(id) { it.copy(status = "Completed", percent = 100f, detail = where, uri = uri) }
             dir.deleteRecursively()
+        } catch (e: Exception) {
+            if (wanted()) Engine.change(id) { it.copy(status = "Failed", detail = e.message?.takeLast(300) ?: "Failed") }
+        } finally {
+            if (Engine.jobs.value.none { it.id == id && it.status in listOf("Paused", "Failed", "Waiting") }) dir.deleteRecursively()
         }
     }
 
-    private fun save(f: File): String {
+    private fun save(f: File): Pair<String, String> {
         if (Build.VERSION.SDK_INT < 29) {
             val out = File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), f.name)
             f.copyTo(out, true)
-            return out.absolutePath
+            return out.absolutePath to ""
         }
         val v = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, f.name)
@@ -92,6 +93,6 @@ class DownloadService : Service() {
         } catch (e: Exception) {
             contentResolver.delete(uri, null, null); throw e
         }
-        return "Download/ZEBO/${f.name}"
+        return "Download/ZEBO/${f.name}" to uri.toString()
     }
 }

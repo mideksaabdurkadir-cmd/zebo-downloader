@@ -1,4 +1,4 @@
-# ZEBO DOWNLOADER 0.1 (core)
+# ZEBO DOWNLOADER 0.2
 Status: NOT compiled or tested.
 
 Build: push these files (including .github) to a GitHub repo, open Actions > Build APK, download the zebo-debug-apk artifact.
@@ -6,7 +6,6 @@ Or open in Android Studio and run assembleDebug (Gradle 8.9, JDK 17).
 
 First run: tap "Update extractor".
 
-Not built yet: Room history, pause/resume/retry, playlists and batch, duplicate detection,
-Library, Browser, Settings, five-tab navigation, tests.
-The queue runs one download at a time and is lost if the app process is killed.
+0.2: client fallback for YouTube, pause/resume/retry, saved history, 2 parallel downloads, 3 tabs. Not tested.
+Not built yet: Browser, Settings, playlists, batch, scheduling, search and sorting, tests.
 On Android 8-9, files are saved in the app's own Downloads folder.
