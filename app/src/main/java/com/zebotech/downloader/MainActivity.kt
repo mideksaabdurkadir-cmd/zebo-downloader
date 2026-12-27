@@ -40,10 +40,23 @@ class MainActivity : ComponentActivity() {
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build())
         if (state == null) shared(intent)
         setContent {
-            val colors = darkColorScheme(primary = Orange, onPrimary = Color.Black, background = Ink, surface = Ink,
+            val dark = vm.mode == 2 || (vm.mode == 0 && androidx.compose.foundation.isSystemInDarkTheme())
+            val accents = if (dark) listOf(Orange, Lime, Cyan, Color(0xFFFF5C9A))
+                else listOf(Color(0xFFB35F00), Color(0xFF526B00), Color(0xFF00697A), Color(0xFFB0004F))
+            val a = accents[vm.accent]
+            val soft = a.copy(alpha = 0.18f)
+            val colors = if (dark) darkColorScheme(primary = a, onPrimary = Color.Black, background = Ink, surface = Ink,
                 surfaceVariant = Panel, surfaceContainerHighest = Panel, surfaceContainer = Ink,
-                secondaryContainer = Color(0xFF2E210E), onSecondaryContainer = Orange)
-            MaterialTheme(colors) { Surface(Modifier.fillMaxSize()) { Screen(vm) } }
+                secondaryContainer = soft, onSecondaryContainer = a)
+                else lightColorScheme(primary = a, secondaryContainer = soft, onSecondaryContainer = a)
+            val f = listOf(FontFamily.Default, FontFamily.Monospace, FontFamily.Serif)[vm.font]
+            val t = Typography()
+            val type = Typography(bodyLarge = t.bodyLarge.copy(fontFamily = f), bodyMedium = t.bodyMedium.copy(fontFamily = f),
+                bodySmall = t.bodySmall.copy(fontFamily = f), titleMedium = t.titleMedium.copy(fontFamily = f),
+                titleLarge = t.titleLarge.copy(fontFamily = f), headlineSmall = t.headlineSmall.copy(fontFamily = f),
+                headlineMedium = t.headlineMedium.copy(fontFamily = f), labelLarge = t.labelLarge.copy(fontFamily = f),
+                labelMedium = t.labelMedium.copy(fontFamily = f))
+            MaterialTheme(colorScheme = colors, typography = type) { Surface(Modifier.fillMaxSize()) { Screen(vm) } }
         }
     }
 

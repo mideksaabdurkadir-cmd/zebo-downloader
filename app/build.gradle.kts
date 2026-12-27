@@ -8,7 +8,9 @@ android {
     compileSdk = 35
     defaultConfig {
         applicationId = "com.zebotech.downloader"
-        minSdk = 26; targetSdk = 35; versionCode = (System.getenv("VERSION") ?: "100").toInt(); versionName = "0.3"
+        minSdk = 26; targetSdk = 35; val n = rootProject.file("version.txt").readText().trim()
+        val (a, b, c) = n.split(".").map { it.toInt() }
+        versionCode = a * 10000 + b * 100 + c; versionName = "${n}v"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
     buildFeatures { compose = true; buildConfig = true }

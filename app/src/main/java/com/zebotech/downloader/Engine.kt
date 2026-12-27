@@ -19,8 +19,11 @@ object Engine {
     private var ready = false
     private var app: Context? = null
 
-    @Synchronized fun init(c: Context) {
-        if (ready) return
+    private val initLock = Any()
+    private val updateLock = Any()
+
+    fun init(c: Context) = synchronized(initLock) {
+        if (ready) return@synchronized
         YoutubeDL.getInstance().init(c.applicationContext)
         FFmpeg.getInstance().init(c.applicationContext)
         ready = true
@@ -29,9 +32,9 @@ object Engine {
     private fun prefs(c: Context) = c.getSharedPreferences("zebo", Context.MODE_PRIVATE)
 
     /** YouTube changes often, so use the nightly yt-dlp and check once a day. */
-    @Synchronized fun refresh(c: Context, force: Boolean = false) {
+    fun refresh(c: Context, force: Boolean = false) = synchronized(updateLock) {
         init(c)
-        if (!force && System.currentTimeMillis() - prefs(c).getLong("updated", 0) < 86_400_000) return
+        if (!force && System.currentTimeMillis() - prefs(c).getLong("updated", 0) < 86_400_000) return@synchronized
         YoutubeDL.getInstance().updateYoutubeDL(c.applicationContext, YoutubeDL.UpdateChannel.NIGHTLY)
         prefs(c).edit().putLong("updated", System.currentTimeMillis()).apply()
     }
@@ -47,6 +50,7 @@ object Engine {
             try {
                 val r = YoutubeDLRequest(url)
                 r.addOption("--no-playlist")
+                r.addOption("--socket-timeout", "15")
                 if (client.isNotEmpty()) r.addOption("--extractor-args", "youtube:player_client=$client")
                 r.setup()
                 if (client.isNotEmpty()) progress(0f, "Trying $client client (quality may be lower)")

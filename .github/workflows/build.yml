@@ -17,8 +17,10 @@ jobs:
           KS_PASS: ${{ secrets.KS_PASS }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          export VERSION=$((100 + GITHUB_RUN_NUMBER))
+          N=$(cat version.txt)
+          IFS=. read -r A B C <<< "$N"
+          TAG="v$((A * 10000 + B * 100 + C))"
           echo "$KEYSTORE" | base64 -d > app/release.jks
           gradle assembleRelease
           cp app/build/outputs/apk/release/app-release.apk zebo.apk
-          gh release create "v$VERSION" zebo.apk --title "ZEBO DOWNLOADER $VERSION" --generate-notes
+          gh release create "$TAG" zebo.apk --title "ZEBO DOWNLOADER ${N}v" --generate-notes || gh release upload "$TAG" zebo.apk --clobber

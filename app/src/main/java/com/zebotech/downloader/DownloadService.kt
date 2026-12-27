@@ -43,10 +43,12 @@ class DownloadService : Service() {
         fun wanted() = Engine.jobs.value.find { it.id == id }?.status.let { it == "Downloading" || it == "Processing" }
         try {
             Engine.change(id) { it.copy(status = "Downloading") }
-            try { Engine.refresh(this) } catch (e: Exception) { Engine.init(this) }
+            Engine.init(this)
             Engine.attempt(job.url, id, {
                 addOption("-o", "${dir.absolutePath}/%(title).80s.%(ext)s")
-                if (job.format.all { it.isDigit() }) {
+                if (job.format.startsWith("id:")) {
+                    addOption("-f", job.format.removePrefix("id:"))
+                } else if (job.format.all { it.isDigit() }) {
                     addOption("-f", "bv*[height<=${job.format}]+ba/b[height<=${job.format}]")
                     addOption("--merge-output-format", "mp4")
                 } else if (job.format == "best") {
@@ -67,8 +69,9 @@ class DownloadService : Service() {
             val file = dir.listFiles()?.filter { !it.name.endsWith(".part") }?.maxByOrNull { it.length() }
                 ?: error("No output file")
             val bytes = file.length()
+            val name = file.nameWithoutExtension
             val (where, uri) = save(file)
-            Engine.change(id) { it.copy(status = "Completed", percent = 100f, detail = where, uri = uri, size = bytes, finished = System.currentTimeMillis()) }
+            Engine.change(id) { it.copy(title = if (it.title.startsWith("Link: ")) name else it.title, status = "Completed", percent = 100f, detail = where, uri = uri, size = bytes, finished = System.currentTimeMillis()) }
             dir.deleteRecursively()
         } catch (e: Exception) {
             if (wanted()) Engine.change(id) { it.copy(status = "Failed", detail = e.message?.takeLast(300) ?: "Failed") }

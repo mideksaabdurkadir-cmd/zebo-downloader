@@ -12,7 +12,7 @@ import org.json.JSONObject
 import java.io.File
 import java.util.UUID
 
-data class Info(val url: String, val title: String, val thumb: String, val seconds: Int, val heights: List<Int>)
+data class Info(val url: String, val title: String, val thumb: String, val seconds: Int, val heights: List<Int>, val extras: List<String>)
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     var url by mutableStateOf("")
@@ -28,14 +28,38 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("zebo", 0)
     var wifiOnly by mutableStateOf(prefs.getBoolean("wifi", false))
     var update by mutableStateOf<Release?>(null)
+    var accent by mutableStateOf(prefs.getInt("accent", 0))
+    var mode by mutableStateOf(prefs.getInt("mode", 2))
+    var font by mutableStateOf(prefs.getInt("font", 0))
+    var icon by mutableStateOf(prefs.getInt("icon", 0))
+
+    fun look(key: String, v: Int) {
+        prefs.edit().putInt(key, v).apply()
+        when (key) { "accent" -> accent = v; "mode" -> mode = v; "font" -> font = v; else -> applyIcon(v) }
+    }
+
+    private fun applyIcon(v: Int) {
+        val c = getApplication<Application>()
+        val names = listOf("IconOrange", "IconLime", "IconCyan")
+        // Enable the new icon first so the app always has a launcher entry.
+        (listOf(v) + names.indices.filter { it != v }).forEach {
+            c.packageManager.setComponentEnabledSetting(android.content.ComponentName(c, "${c.packageName}.${names[it]}"),
+                if (it == v) 1 else 2, android.content.pm.PackageManager.DONT_KILL_APP)
+        }
+        icon = v
+    }
     private var task: kotlinx.coroutines.Job? = null
     private var processId = ""
     private val cache = mutableMapOf<String, Info>()
     private var warned = ""
 
-    init { Engine.load(app); checkUpdate(false) }
+    init {
+        Engine.load(app); checkUpdate(false)
+        // Update the extractor in the background so links are never held up by it.
+        viewModelScope.launch(Dispatchers.IO) { try { Engine.refresh(app) } catch (e: Exception) { } }
+    }
 
-    fun open(link: String) { url = link; info = null; adding = true; analyze() }
+    fun open(link: String) { if (busy) stopAnalysis(); url = link; info = null; adding = true; analyze() }
     fun setWifi(v: Boolean) { wifiOnly = v; prefs.edit().putBoolean("wifi", v).apply() }
 
     fun checkUpdate(manual: Boolean) {
@@ -53,16 +77,42 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         Updater.install(getApplication(), apk); message = ""
     }
 
+    /** Direct YouTube search request: skips starting Python. yt-dlp is the fallback. */
+    private fun quickSearch(q: String): List<Pair<String, String>> {
+        val c = java.net.URL("https://www.youtube.com/youtubei/v1/search?prettyPrint=false").openConnection() as java.net.HttpURLConnection
+        c.connectTimeout = 8000; c.readTimeout = 8000; c.doOutput = true
+        c.setRequestProperty("Content-Type", "application/json")
+        val client = JSONObject().put("clientName", "WEB").put("clientVersion", "2.20261201.00.00")
+        val body = JSONObject().put("context", JSONObject().put("client", client)).put("query", q)
+        c.outputStream.use { it.write(body.toString().toByteArray()) }
+        val found = mutableListOf<Pair<String, String>>()
+        fun walk(x: Any?) {
+            if (x is JSONObject) {
+                val v = x.optJSONObject("videoRenderer")
+                if (v != null) {
+                    val title = v.optJSONObject("title")?.optJSONArray("runs")?.optJSONObject(0)?.optString("text")
+                    found.add((title ?: "Video") to "https://www.youtube.com/watch?v=" + v.getString("videoId"))
+                } else x.keys().forEach { walk(x.opt(it)) }
+            } else if (x is org.json.JSONArray) (0 until x.length()).forEach { walk(x.opt(it)) }
+        }
+        walk(JSONObject(c.inputStream.bufferedReader().readText()))
+        return found.take(20)
+    }
+
     fun search() = work {
         if (query.isBlank()) return@work
         results = emptyList(); message = "Searching YouTube"
         processId = "search-" + UUID.randomUUID()
+        val text = query
         results = withContext(Dispatchers.IO) {
-            try { Engine.refresh(getApplication()) } catch (e: Exception) { Engine.init(getApplication()) }
-            val r = com.yausername.youtubedl_android.YoutubeDLRequest("ytsearch10:$query")
-            r.addOption("--flat-playlist"); r.addOption("--dump-single-json")
-            val a = JSONObject(YoutubeDL.getInstance().execute(r, processId).out).getJSONArray("entries")
-            (0 until a.length()).map { a.getJSONObject(it).optString("title") to a.getJSONObject(it).getString("url") }
+            val quick = try { quickSearch(text) } catch (e: Exception) { emptyList() }
+            quick.ifEmpty {
+                Engine.init(getApplication())
+                val r = com.yausername.youtubedl_android.YoutubeDLRequest("ytsearch10:$text")
+                r.addOption("--flat-playlist"); r.addOption("--dump-single-json")
+                val a = JSONObject(YoutubeDL.getInstance().execute(r, processId).out).getJSONArray("entries")
+                (0 until a.length()).map { a.getJSONObject(it).optString("title") to a.getJSONObject(it).getString("url") }
+            }
         }
         message = ""
     }
@@ -74,7 +124,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             try { block() }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { message = e.message?.takeLast(300) ?: "Failed" }
-            finally { busy = false }
+            finally { if (task === coroutineContext[kotlinx.coroutines.Job]) busy = false }
         }
     }
 
@@ -85,18 +135,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val host = Uri.parse(link).host ?: "link"
         processId = "info-" + UUID.randomUUID()
         val id = processId
-        message = "$host: preparing extractor"
-        val found = withContext(Dispatchers.IO) {
-            try { Engine.refresh(getApplication()) } catch (e: Exception) { Engine.init(getApplication()) }
+                val found = withContext(Dispatchers.IO) {
+            message = "$host: starting engine"
+            Engine.init(getApplication())
             ensureActive()
-            message = "$host: reading formats (YouTube can take a while)"
-            val out = Engine.attempt(link, id, { addOption("--dump-single-json") }, { isActive }) { _, _ -> }.out
-            val o = JSONObject(out)
-            val formats = o.optJSONArray("formats")
-            val heights = (0 until (formats?.length() ?: 0)).map { formats!!.getJSONObject(it) }
-                .filter { it.optString("vcodec") != "none" }.map { it.optInt("height") }
+            message = "$host: reading formats"
+            fun dump() = JSONObject(Engine.attempt(link, id, { addOption("--dump-single-json") }, { isActive }) { _, _ -> }.out)
+            fun formats(o: JSONObject) = o.optJSONArray("formats").let { f ->
+                (0 until (f?.length() ?: 0)).map { f!!.getJSONObject(it) } }
+            val o = dump()
+            var all = formats(o)
+            fun heights() = all.filter { it.optString("vcodec") != "none" }.map { it.optInt("height") }
                 .filter { it > 0 }.distinct().sortedDescending()
-            Info(link, o.optString("title", "Untitled"), o.optString("thumbnail"), o.optInt("duration"), heights)
+            // Facebook does not always send every quality: ask once more and merge.
+            if ((link.contains("facebook") || link.contains("fb.watch")) && heights().size < 3) {
+                message = "$host: checking for more qualities"
+                try { all = all + formats(dump()) } catch (e: Exception) { ensureActive() }
+            }
+            val extras = all.map { it.optString("format_id") }.filter { it == "sd" || it == "hd" }.distinct()
+            Info(link, o.optString("title", "Untitled"), o.optString("thumbnail"), o.optInt("duration"), heights(), extras)
         }
         cache[link] = found; info = found; message = ""
     }
@@ -104,7 +161,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun stopAnalysis() {
         task?.cancel()
         YoutubeDL.getInstance().destroyProcessById(processId)
-        message = "Analysis cancelled"
+        busy = false; message = "Cancelled"
     }
 
     fun update() = work {
@@ -113,7 +170,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun download(format: String) {
-        val i = info ?: return
+        val link = Regex("https?://\\S+").find(url)?.value ?: return
+        // Without analysis yet, start with the link; the title is filled in from the file.
+        val i = info ?: Info(link, "Link: " + (Uri.parse(link).host ?: ""), "", 0, emptyList(), emptyList())
+        if (info == null && busy) stopAnalysis()
         val net = getApplication<Application>().getSystemService(android.net.ConnectivityManager::class.java)
         if (wifiOnly && net.isActiveNetworkMetered) { message = "Wi-Fi only is on. Connect to Wi-Fi."; return }
         val key = "${i.url} $format"

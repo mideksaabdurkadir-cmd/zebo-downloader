@@ -48,7 +48,7 @@ fun Screen(vm: MainViewModel) {
     val jobs by Engine.jobs.collectAsState()
     Scaffold(
         bottomBar = {
-            NavigationBar(containerColor = Ink) {
+            NavigationBar {
                 listOf("Transfers" to Icons.Filled.List, "Search" to Icons.Filled.Search,
                     "Browser" to Icons.Filled.Place, "Settings" to Icons.Filled.Settings).forEachIndexed { n, (name, icon) ->
                     NavigationBarItem(vm.tab == n, { vm.tab = n; vm.message = "" }, { Icon(icon, null) }, label = { Text(name) })
@@ -57,7 +57,7 @@ fun Screen(vm: MainViewModel) {
         },
         floatingActionButton = {
             if (vm.tab == 0) FloatingActionButton({ vm.url = ""; vm.info = null; vm.adding = true },
-                containerColor = Orange, contentColor = Color.Black) { Icon(Icons.Filled.Add, "New download") }
+                containerColor = MaterialTheme.colorScheme.primary, contentColor = Color.Black) { Icon(Icons.Filled.Add, "New download") }
         }) { pad ->
         Box(Modifier.padding(pad).fillMaxSize().padding(horizontal = 16.dp)) {
             when (vm.tab) { 0 -> Transfers(vm, jobs); 1 -> SearchPage(vm); 2 -> Browser(vm); else -> SettingsPage(vm) }
@@ -68,7 +68,7 @@ fun Screen(vm: MainViewModel) {
     vm.update?.let { r ->
         AlertDialog({ vm.update = null }, { TextButton({ vm.update = null; vm.tab = 3; vm.install(r) }) { Text("Update") } },
             dismissButton = { TextButton({ vm.update = null }) { Text("Later") } },
-            title = { Text("Update available") }, text = { Text("Version ${r.version} is ready.") })
+            title = { Text("Update available") }, text = { Text("Version ${r.version / 10000}.${r.version / 100 % 100}.${r.version % 100}v is ready.") })
     }
 }
 
@@ -101,13 +101,13 @@ fun Transfers(vm: MainViewModel, jobs: List<Job>) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
             Row {
-                Text("ZEBO DOWNLOADER", Modifier.weight(1f).padding(top = 10.dp), Orange, fontFamily = mono)
+                Text("ZEBO DOWNLOADER", Modifier.weight(1f).padding(top = 10.dp), MaterialTheme.colorScheme.primary, fontFamily = mono)
                 TextButton({ oldest = !oldest }) { Text(if (oldest) "Oldest" else "Newest") }
             }
-            OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), placeholder = { Text("Filter by name") }, singleLine = true)
+            OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), placeholder = { Text("Filter by name") }, trailingIcon = { Clear(name) { name = "" } }, singleLine = true)
         }
         item {
-            Box1({ clip.getText()?.let { vm.open(it.text) } }) { Text("Download copied link", color = Orange) }
+            Box1({ clip.getText()?.let { vm.open(it.text) } }) { Text("Download copied link", color = MaterialTheme.colorScheme.primary) }
         }
         item {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -126,7 +126,7 @@ fun Transfers(vm: MainViewModel, jobs: List<Job>) {
                     "Completed" -> "Done in ${took(j)}  ${mb(j.size)}"
                     "Failed" -> j.detail
                     else -> "${j.status} ${j.percent.toInt()}%  ${j.detail}"
-                }, color = if (j.status == "Failed") Color(0xFFFF4D7A) else Orange, fontFamily = mono,
+                }, color = if (j.status == "Failed") Color(0xFFFF4D7A) else MaterialTheme.colorScheme.primary, fontFamily = mono,
                     maxLines = 2, style = MaterialTheme.typography.bodySmall)
                 Actions(vm, j)
             }
@@ -142,7 +142,10 @@ fun Actions(vm: MainViewModel, j: Job) {
             TextButton({ vm.stop(j.id, "Paused") }) { Text("Pause") }
             TextButton({ vm.stop(j.id, "Cancelled") }) { Text("Cancel") }
         }
-        if (j.status == "Paused") TextButton({ vm.resume(j.id) }) { Text("Resume") }
+        if (j.status == "Paused") {
+            TextButton({ vm.resume(j.id) }) { Text("Resume") }
+            TextButton({ vm.stop(j.id, "Cancelled") }) { Text("Cancel") }
+        }
         if (j.status == "Failed" || j.status == "Cancelled") TextButton({ vm.resume(j.id) }) { Text("Retry") }
         if (j.uri.isNotEmpty()) {
             TextButton({ openFile(context, j.uri, false) }) { Text("Open") }
@@ -159,7 +162,7 @@ fun Details(vm: MainViewModel, j: Job) {
     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(j.title, fontFamily = mono, style = MaterialTheme.typography.titleLarge)
         Box1 {
-            Text("${j.status}  ${j.percent.toInt()}%", color = Orange, style = MaterialTheme.typography.headlineMedium)
+            Text("${j.status}  ${j.percent.toInt()}%", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.headlineMedium)
             LinearProgressIndicator({ j.percent / 100f }, Modifier.fillMaxWidth(), color = Lime)
         }
         Actions(vm, j)
@@ -167,7 +170,7 @@ fun Details(vm: MainViewModel, j: Job) {
         listOf("Size" to mb(j.size), "Took" to took(j), "Average speed" to speed, "Format" to j.format,
             "Started" to date.format(j.created), "Finished" to if (j.finished > 0) date.format(j.finished) else "-",
             "Details" to j.detail).forEach { (k, v) -> Box1 { Text(k, color = Color.Gray); Text(v, fontFamily = mono) } }
-        Box1({ clip.setText(androidx.compose.ui.text.AnnotatedString(j.url)) }) { Text("Copy link", color = Orange); Text(j.url) }
+        Box1({ clip.setText(androidx.compose.ui.text.AnnotatedString(j.url)) }) { Text("Copy link", color = MaterialTheme.colorScheme.primary); Text(j.url) }
     }
 }
 
@@ -177,14 +180,23 @@ fun NewDownload(vm: MainViewModel) {
     val clip = LocalClipboardManager.current
     LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            OutlinedTextField(vm.url, { vm.url = it }, Modifier.fillMaxWidth(), label = { Text("Video or audio link") })
+            OutlinedTextField(vm.url, { vm.url = it }, Modifier.fillMaxWidth(), label = { Text("Video or audio link") },
+                trailingIcon = { Clear(vm.url) { if (vm.busy) vm.stopAnalysis(); vm.url = ""; vm.info = null; vm.message = "" } })
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton({ clip.getText()?.let { vm.url = it.text } }) { Text("Paste") }
                 Button({ vm.analyze() }, enabled = !vm.busy) { Text("Analyze") }
                 TextButton({ vm.update() }, enabled = !vm.busy) { Text("Update extractor") }
             }
             if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if (vm.busy) TextButton({ vm.stopAnalysis() }) { Text("Stop") }
+            if (vm.busy) OutlinedButton({ vm.stopAnalysis() }) { Text("Cancel") }
+            if (vm.busy && vm.url.startsWith("http")) {
+                Text("Don’t want to wait? Download now:")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("best" to "Best", "720" to "Up to 720p", "360" to "Up to 360p", "mp3" to "MP3").forEach { (f, n) ->
+                        Button({ vm.download(f) }) { Text(n) }
+                    }
+                }
+            }
             Text(vm.message)
             if (!vm.busy && vm.info == null && vm.url.isNotBlank()) TextButton({ vm.analyze() }) { Text("Retry") }
         }
@@ -198,6 +210,7 @@ fun NewDownload(vm: MainViewModel) {
                         Text("Video")
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             OutlinedButton({ vm.download("best") }) { Text("Best") }
+                            v.extras.forEach { x -> OutlinedButton({ vm.download("id:$x") }) { Text(x.uppercase()) } }
                             v.heights.forEach { h -> OutlinedButton({ vm.download("$h") }) { Text("${h}p") } }
                         }
                         Text("Audio")
@@ -218,9 +231,10 @@ fun SearchPage(vm: MainViewModel) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
             Text("Search YouTube", style = MaterialTheme.typography.headlineSmall)
-            OutlinedTextField(vm.query, { vm.query = it }, Modifier.fillMaxWidth(), placeholder = { Text("Name, show, file") }, singleLine = true)
+            OutlinedTextField(vm.query, { vm.query = it }, Modifier.fillMaxWidth(), placeholder = { Text("Name, show, file") }, trailingIcon = { Clear(vm.query) { vm.query = ""; vm.results = emptyList() } }, singleLine = true)
             Button({ vm.search() }, enabled = !vm.busy) { Text("Search") }
             if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (vm.busy) OutlinedButton({ vm.stopAnalysis() }) { Text("Cancel") }
             Text(vm.message)
         }
         items(vm.results) { (title, link) -> Box1({ vm.open(link) }) { Text(title) } }
@@ -237,7 +251,8 @@ fun Browser(vm: MainViewModel) {
     }
     androidx.activity.compose.BackHandler(web?.canGoBack() == true) { web?.goBack() }
     Column {
-        OutlinedTextField(address, { address = it }, Modifier.fillMaxWidth(), singleLine = true)
+        OutlinedTextField(address, { address = it }, Modifier.fillMaxWidth(), singleLine = true,
+            trailingIcon = { Clear(address) { address = "" } })
         Row(Modifier.horizontalScroll(rememberScrollState())) {
             TextButton({ web?.goBack() }) { Text("Back") }
             TextButton({ web?.goForward() }) { Text("Forward") }
@@ -260,9 +275,14 @@ fun Browser(vm: MainViewModel) {
 @Composable
 fun SettingsPage(vm: MainViewModel) {
     val context = LocalContext.current
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("SETTINGS", fontFamily = mono, style = MaterialTheme.typography.headlineSmall)
-        Box1({ vm.checkUpdate(true) }) { Text("Check for app update"); Text("Version ${BuildConfig.VERSION_CODE} by ZEBO TECH", color = Color.Gray) }
+        Text("Appearance")
+        Choice("Theme", listOf("System", "Light", "Dark"), vm.mode) { vm.look("mode", it) }
+        Choice("Color", listOf("Orange", "Lime", "Cyan", "Pink"), vm.accent) { vm.look("accent", it) }
+        Choice("Font", listOf("Default", "Mono", "Serif"), vm.font) { vm.look("font", it) }
+        Choice("App icon", listOf("Orange", "Lime", "Cyan"), vm.icon) { vm.look("icon", it) }
+        Box1({ vm.checkUpdate(true) }) { Text("Check for app update"); Text("Version ${BuildConfig.VERSION_NAME} by ZEBO TECH", color = Color.Gray) }
         Box1({ vm.update() }) { Text("Update downloader engine") }
         Box1({ context.startActivity(Intent(Intent.ACTION_SEND).setType("text/plain")
             .putExtra(Intent.EXTRA_TEXT, "https://github.com/mideksaabdurkadir-cmd/zebo-downloader/releases/latest")
@@ -271,6 +291,21 @@ fun SettingsPage(vm: MainViewModel) {
         if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         Text(vm.message)
     }
+}
+
+@Composable
+fun Choice(title: String, names: List<String>, chosen: Int, pick: (Int) -> Unit) {
+    Box1 {
+        Text(title)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            names.forEachIndexed { n, name -> FilterChip(chosen == n, { pick(n) }, { Text(name) }) }
+        }
+    }
+}
+
+@Composable
+fun Clear(text: String, clear: () -> Unit) {
+    if (text.isNotEmpty()) IconButton(clear) { Icon(Icons.Filled.Close, "Clear") }
 }
 
 fun openFile(c: android.content.Context, link: String, share: Boolean) {

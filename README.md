@@ -1,4 +1,4 @@
-# ZEBO DOWNLOADER 0.3
+# ZEBO DOWNLOADER 3.1.0v
 Status: NOT compiled or tested.
 
 Build: push these files (including .github) to a GitHub repo, open Actions > Build APK, download the zebo-debug-apk artifact.
