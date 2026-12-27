@@ -11,7 +11,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 data class Job(val id: String, val url: String, val format: String, val title: String, val thumb: String,
-    val status: String = "Waiting", val percent: Float = 0f, val detail: String = "", val uri: String = "")
+    val status: String = "Waiting", val percent: Float = 0f, val detail: String = "", val uri: String = "",
+    val created: Long = System.currentTimeMillis(), val finished: Long = 0, val size: Long = 0)
 
 object Engine {
     val jobs = MutableStateFlow<List<Job>>(emptyList())
@@ -67,7 +68,8 @@ object Engine {
             val s = o.getString("status")
             Job(o.getString("id"), o.getString("url"), o.getString("format"), o.getString("title"), o.getString("thumb"),
                 if (s in listOf("Waiting", "Downloading", "Processing")) "Paused" else s,
-                o.getDouble("percent").toFloat(), o.getString("detail"), o.getString("uri"))
+                o.getDouble("percent").toFloat(), o.getString("detail"), o.getString("uri"),
+                o.optLong("created"), o.optLong("finished"), o.optLong("size"))
         }
     }
 
@@ -77,7 +79,8 @@ object Engine {
         jobs.value.forEach {
             a.put(JSONObject().put("id", it.id).put("url", it.url).put("format", it.format).put("title", it.title)
                 .put("thumb", it.thumb).put("status", it.status).put("percent", it.percent.toDouble())
-                .put("detail", it.detail).put("uri", it.uri))
+                .put("detail", it.detail).put("uri", it.uri)
+                .put("created", it.created).put("finished", it.finished).put("size", it.size))
         }
         prefs(c).edit().putString("jobs", a.toString()).apply()
     }

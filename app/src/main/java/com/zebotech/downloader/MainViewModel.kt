@@ -20,12 +20,52 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var message by mutableStateOf("")
     var busy by mutableStateOf(false)
     var tab by mutableStateOf(0)
+    var adding by mutableStateOf(false)
+    var selected by mutableStateOf<String?>(null)
+    var query by mutableStateOf("")
+    var results by mutableStateOf(listOf<Pair<String, String>>())
+    var page by mutableStateOf("https://www.google.com")
+    private val prefs = app.getSharedPreferences("zebo", 0)
+    var wifiOnly by mutableStateOf(prefs.getBoolean("wifi", false))
+    var update by mutableStateOf<Release?>(null)
     private var task: kotlinx.coroutines.Job? = null
     private var processId = ""
     private val cache = mutableMapOf<String, Info>()
     private var warned = ""
 
-    init { Engine.load(app) }
+    init { Engine.load(app); checkUpdate(false) }
+
+    fun open(link: String) { url = link; info = null; adding = true; analyze() }
+    fun setWifi(v: Boolean) { wifiOnly = v; prefs.edit().putBoolean("wifi", v).apply() }
+
+    fun checkUpdate(manual: Boolean) {
+        viewModelScope.launch {
+            try {
+                update = withContext(Dispatchers.IO) { Updater.check() }
+                if (manual && update == null) message = "You have the latest version"
+            } catch (e: Exception) { if (manual) message = "Update check failed" }
+        }
+    }
+
+    fun install(r: Release) = work {
+        message = "Downloading update"
+        val apk = withContext(Dispatchers.IO) { Updater.download(getApplication(), r) }
+        Updater.install(getApplication(), apk); message = ""
+    }
+
+    fun search() = work {
+        if (query.isBlank()) return@work
+        results = emptyList(); message = "Searching YouTube"
+        processId = "search-" + UUID.randomUUID()
+        results = withContext(Dispatchers.IO) {
+            try { Engine.refresh(getApplication()) } catch (e: Exception) { Engine.init(getApplication()) }
+            val r = com.yausername.youtubedl_android.YoutubeDLRequest("ytsearch10:$query")
+            r.addOption("--flat-playlist"); r.addOption("--dump-single-json")
+            val a = JSONObject(YoutubeDL.getInstance().execute(r, processId).out).getJSONArray("entries")
+            (0 until a.length()).map { a.getJSONObject(it).optString("title") to a.getJSONObject(it).getString("url") }
+        }
+        message = ""
+    }
 
     private fun work(block: suspend CoroutineScope.() -> Unit) {
         if (busy) return
@@ -74,12 +114,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun download(format: String) {
         val i = info ?: return
+        val net = getApplication<Application>().getSystemService(android.net.ConnectivityManager::class.java)
+        if (wifiOnly && net.isActiveNetworkMetered) { message = "Wi-Fi only is on. Connect to Wi-Fi."; return }
         val key = "${i.url} $format"
         if (warned != key && Engine.jobs.value.any { it.url == i.url && it.format == format && it.status != "Cancelled" }) {
             warned = key; message = "Already in your list. Tap again to download anyway."; return
         }
         val j = Job(UUID.randomUUID().toString(), i.url, format, i.title, i.thumb)
-        Engine.add(j); start(j.id); tab = 1
+        Engine.add(j); start(j.id); tab = 0; adding = false
     }
 
     private fun start(id: String) {

@@ -66,8 +66,9 @@ class DownloadService : Service() {
             if (!wanted()) return
             val file = dir.listFiles()?.filter { !it.name.endsWith(".part") }?.maxByOrNull { it.length() }
                 ?: error("No output file")
+            val bytes = file.length()
             val (where, uri) = save(file)
-            Engine.change(id) { it.copy(status = "Completed", percent = 100f, detail = where, uri = uri) }
+            Engine.change(id) { it.copy(status = "Completed", percent = 100f, detail = where, uri = uri, size = bytes, finished = System.currentTimeMillis()) }
             dir.deleteRecursively()
         } catch (e: Exception) {
             if (wanted()) Engine.change(id) { it.copy(status = "Failed", detail = e.message?.takeLast(300) ?: "Failed") }

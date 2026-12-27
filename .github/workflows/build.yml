@@ -1,5 +1,7 @@
 name: Build APK
 on: [push, workflow_dispatch]
+permissions:
+  contents: write
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -9,6 +11,14 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.9" }
-      - run: gradle assembleDebug
-      - uses: actions/upload-artifact@v4
-        with: { name: zebo-debug-apk, path: app/build/outputs/apk/debug/app-debug.apk }
+      - name: Build and release
+        env:
+          KEYSTORE: ${{ secrets.KEYSTORE }}
+          KS_PASS: ${{ secrets.KS_PASS }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          export VERSION=$((100 + GITHUB_RUN_NUMBER))
+          echo "$KEYSTORE" | base64 -d > app/release.jks
+          gradle assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk zebo.apk
+          gh release create "v$VERSION" zebo.apk --title "ZEBO DOWNLOADER $VERSION" --generate-notes
