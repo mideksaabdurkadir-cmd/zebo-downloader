@@ -27,6 +27,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.work.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
 
 
@@ -282,6 +284,7 @@ fun SettingsPage(vm: MainViewModel) {
         Choice("Color", listOf("Orange", "Lime", "Cyan", "Pink"), vm.accent) { vm.look("accent", it) }
         Choice("Font", listOf("Default", "Mono", "Serif"), vm.font) { vm.look("font", it) }
         Choice("App icon", listOf("Orange", "Lime", "Cyan"), vm.icon) { vm.look("icon", it) }
+        EngineSettings()
         Box1({ vm.checkUpdate(true) }) { Text("Check for app update"); Text("Version ${BuildConfig.VERSION_NAME} by ZEBO TECH", color = Color.Gray) }
         Box1({ vm.update() }) { Text("Update downloader engine") }
         Box1({ context.startActivity(Intent(Intent.ACTION_SEND).setType("text/plain")
@@ -291,6 +294,47 @@ fun SettingsPage(vm: MainViewModel) {
         if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         Text(vm.message)
     }
+}
+
+@Composable
+fun EngineSettings() {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("zebo", 0) }
+    var report by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+
+    @Composable
+    fun number(title: String, key: String, values: List<Int>, default: Int) {
+        var v by remember { mutableStateOf(prefs.getInt(key, default)) }
+        Choice(title, values.map { "$it" }, values.indexOf(v)) { v = values[it]; prefs.edit().putInt(key, v).apply() }
+    }
+
+    Text("Download engine")
+    var mode by remember { mutableStateOf(prefs.getInt("engine", 0)) }
+    Choice("Engine", listOf("Automatic", "yt-dlp Native", "aria2 Accelerated"), mode) {
+        mode = it; prefs.edit().putInt("engine", it).apply()
+    }
+    number("Maximum connections", "split", listOf(1, 4, 8, 16), 8)
+    number("Connections per server", "perServer", listOf(1, 4, 8, 16), 8)
+    number("Download retries", "retries", listOf(3, 10, 30), 10)
+    var resume by remember { mutableStateOf(prefs.getBoolean("resume", true)) }
+    Box1 { Row {
+        Text("Resume interrupted downloads", Modifier.weight(1f))
+        Switch(resume, { resume = it; prefs.edit().putBoolean("resume", it).apply() })
+    } }
+    Box1({
+        report = "Checking"
+        scope.launch {
+            report = withContext(Dispatchers.IO) {
+                try {
+                    Engine.init(context)
+                    val version = com.yausername.youtubedl_android.YoutubeDL.getInstance().version(context)
+                    "yt-dlp: ${version ?: "bundled"}\nFFmpeg: loaded\naria2: ${Engine.aria2Error.ifEmpty { "loaded" }}\n" +
+                        "ABI: ${Build.SUPPORTED_ABIS.first()}"
+                } catch (e: Exception) { "Engine failed: ${e.message}" }
+            }
+        }
+    }) { Text("Engine diagnostics"); Text(report, fontFamily = mono) }
 }
 
 @Composable

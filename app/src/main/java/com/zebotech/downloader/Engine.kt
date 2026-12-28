@@ -2,6 +2,7 @@ package com.zebotech.downloader
 
 import android.content.Context
 import android.util.Log
+import com.yausername.aria2c.Aria2c
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
@@ -18,6 +19,8 @@ object Engine {
     val jobs = MutableStateFlow<List<Job>>(emptyList())
     private var ready = false
     private var app: Context? = null
+    var aria2Error = "not started"
+        private set
 
     private val initLock = Any()
     private val updateLock = Any()
@@ -26,6 +29,7 @@ object Engine {
         if (ready) return@synchronized
         YoutubeDL.getInstance().init(c.applicationContext)
         FFmpeg.getInstance().init(c.applicationContext)
+        aria2Error = try { Aria2c.getInstance().init(c.applicationContext); "" } catch (e: Exception) { e.message ?: "unavailable" }
         ready = true
     }
 

@@ -44,29 +44,60 @@ class DownloadService : Service() {
         try {
             Engine.change(id) { it.copy(status = "Downloading") }
             Engine.init(this)
-            Engine.attempt(job.url, id, {
-                addOption("-o", "${dir.absolutePath}/%(title).80s.%(ext)s")
-                if (job.format.startsWith("id:")) {
-                    addOption("-f", job.format.removePrefix("id:"))
-                } else if (job.format.all { it.isDigit() }) {
-                    addOption("-f", "bv*[height<=${job.format}]+ba/b[height<=${job.format}]")
-                    addOption("--merge-output-format", "mp4")
-                } else if (job.format == "best") {
-                    addOption("-f", "bv*+ba/b")
-                } else {
-                    addOption("-x")
-                    addOption("--audio-format", job.format)
+            val prefs = getSharedPreferences("zebo", 0)
+            val mode = prefs.getInt("engine", 0) // 0 automatic, 1 native, 2 aria2
+            val split = prefs.getInt("split", 8)
+            val perServer = prefs.getInt("perServer", 8)
+            val retries = prefs.getInt("retries", 10)
+            if (!prefs.getBoolean("resume", true)) dir.listFiles()?.forEach { it.delete() }
+            val youtube = job.url.contains("youtu")
+            val useAria = Engine.aria2Error.isEmpty() && (mode == 2 || (mode == 0 && !youtube))
+
+            fun start(aria: Boolean) {
+                // The native downloader cannot safely continue a segmented aria2 file.
+                if (!aria && dir.listFiles()?.any { it.name.endsWith(".aria2") } == true) dir.listFiles()?.forEach { it.delete() }
+                val label = if (aria) "aria2" else "native"
+                Engine.attempt(job.url, id, {
+                    addOption("-o", "${dir.absolutePath}/%(title).80s.%(ext)s")
+                    addOption("--retries", retries)
+                    addOption("--fragment-retries", retries)
+                    if (aria) {
+                        addOption("--downloader", "libaria2c.so")
+                        if (mode == 0) addOption("--downloader", "dash,m3u8:native")
+                        addOption("--external-downloader-args",
+                            "aria2c:--summary-interval=1 -x $perServer -s $split -k 1M --max-tries=$retries --retry-wait=3")
+                    }
+                    addOption("-N", split)
+                    if (job.format.startsWith("id:")) {
+                        addOption("-f", job.format.removePrefix("id:"))
+                    } else if (job.format.all { it.isDigit() }) {
+                        addOption("-f", "bv*[height<=${job.format}]+ba/b[height<=${job.format}]")
+                        addOption("--merge-output-format", "mp4")
+                    } else if (job.format == "best") {
+                        addOption("-f", "bv*+ba/b")
+                    } else {
+                        addOption("-x")
+                        addOption("--audio-format", job.format)
+                    }
+                }, ::wanted) { p, line ->
+                    Engine.change(id) {
+                        if (!wanted()) it else it.copy(
+                            status = if (line.startsWith("[Merger]") || line.startsWith("[ExtractAudio]")) "Processing" else "Downloading",
+                            percent = if (p < 0) it.percent else p.coerceAtMost(100f), detail = "$label: $line")
+                    }
+                    nm.notify(1, note(job.title, p.toInt().coerceIn(0, 100)))
                 }
-            }, ::wanted) { p, line ->
-                Engine.change(id) {
-                    if (!wanted()) it else it.copy(
-                        status = if (line.startsWith("[Merger]") || line.startsWith("[ExtractAudio]")) "Processing" else "Downloading",
-                        percent = if (p < 0) it.percent else p.coerceAtMost(100f), detail = line)
-                }
-                nm.notify(1, note(job.title, p.toInt().coerceIn(0, 100)))
+            }
+            try {
+                start(useAria)
+            } catch (e: Exception) {
+                if (!useAria || !wanted()) throw e
+                android.util.Log.w("ZEBO", "aria2 failed, using native: ${e.message}")
+                dir.listFiles()?.forEach { it.delete() }
+                start(false)
             }
             if (!wanted()) return
-            val file = dir.listFiles()?.filter { !it.name.endsWith(".part") }?.maxByOrNull { it.length() }
+            val file = dir.listFiles()?.filter { !it.name.endsWith(".part") && !it.name.endsWith(".aria2") }?.maxByOrNull { it.length() }
                 ?: error("No output file")
             val bytes = file.length()
             val name = file.nameWithoutExtension

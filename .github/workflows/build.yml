@@ -23,4 +23,4 @@ jobs:
           echo "$KEYSTORE" | base64 -d > app/release.jks
           gradle assembleRelease
           cp app/build/outputs/apk/release/app-release.apk zebo.apk
-          gh release create "$TAG" zebo.apk --title "ZEBO DOWNLOADER ${N}v" --generate-notes || gh release upload "$TAG" zebo.apk --clobber
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" zebo.apk --title "ZEBO DOWNLOADER ${N}v" --generate-notes
